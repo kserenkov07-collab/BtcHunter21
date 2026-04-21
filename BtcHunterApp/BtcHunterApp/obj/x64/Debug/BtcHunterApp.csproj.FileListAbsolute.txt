@@ -1,0 +1,17 @@
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\BtcHunterApp.exe.config
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\BtcHunterApp.exe
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\BtcHunterApp.pdb
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\obj\x64\Debug\BtcHunterApp.csproj.AssemblyReference.cache
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\obj\x64\Debug\MainWindow.baml
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\obj\x64\Debug\MainWindow.g.cs
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\obj\x64\Debug\App.g.cs
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\obj\x64\Debug\BtcHunterApp_MarkupCompile.cache
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\obj\x64\Debug\BtcHunterApp.g.resources
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\obj\x64\Debug\BtcHunterApp.Properties.Resources.resources
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\obj\x64\Debug\BtcHunterApp.csproj.GenerateResource.cache
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\obj\x64\Debug\BtcHunterApp.csproj.CoreCompileInputs.cache
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\obj\x64\Debug\BtcHunterApp.exe
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\obj\x64\Debug\BtcHunterApp.pdb
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\Newtonsoft.Json.dll
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\Newtonsoft.Json.xml
+C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\obj\x64\Debug\BtcHunte.4B9B01B1.Up2Date

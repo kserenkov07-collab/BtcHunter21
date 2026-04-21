@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="BtcHunterApp/BtcHunterApp.csproj" Id="91f9b8de-4f70-472d-8d7e-19c6d6778d25">
+    <Platform Solution="Debug|*" Project="x64" />
+  </Project>
+</Solution>

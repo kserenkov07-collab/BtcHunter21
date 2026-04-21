@@ -1,0 +1,10 @@
+﻿{
+  "name": "btchunter",
+  "version": "0.1.0",
+  "dependencies": [
+    "sqlite3",
+    "nlohmann-json",
+    "cpp-httplib",
+    "openssl"
+  ]
+}

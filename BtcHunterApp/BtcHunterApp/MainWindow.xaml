@@ -1,0 +1,87 @@
+﻿<Window x:Class="BtcHunterApp.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="BTC Hunter Pro" Height="600" Width="650">
+    <TabControl Margin="5">
+        <!-- ========== Вкладка TEST (генерация мнемоники + тест БД) ========== -->
+        <TabItem Header="Test">
+            <Grid Margin="10">
+                <StackPanel>
+                    <Button x:Name="GenerateButton" Content="Generate Mnemonic" Click="GenerateButton_Click" Height="30" Margin="0,5"/>
+                    <TextBox x:Name="ResultTextBox" Height="60" TextWrapping="Wrap" Margin="0,5" VerticalScrollBarVisibility="Auto"/>
+
+                    <Separator Margin="0,10"/>
+
+                    <TextBlock Text="Database Path:"/>
+                    <TextBox x:Name="DbPathTextBox" Text="targets.db" Margin="0,5"/>
+                    <Button Content="Open/Create DB" Click="OpenDbButton_Click" Height="25" Margin="0,2"/>
+                    <Button Content="Add Test Address" Click="AddTestAddress_Click" Height="25" Margin="0,2"/>
+                    <Button Content="Check Address" Click="CheckAddress_Click" Height="25" Margin="0,2"/>
+                    <TextBlock x:Name="DbStatusText" Text="DB status: not opened" Margin="0,5"/>
+                </StackPanel>
+            </Grid>
+        </TabItem>
+
+        <!-- ========== Вкладка SCANNER (сбор целевых адресов) ========== -->
+        <TabItem Header="Scanner">
+            <Grid Margin="10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Text="Start Address (BTC):" Grid.Row="0"/>
+                <TextBox x:Name="StartAddressTextBox" Grid.Row="1" Text="1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa" Margin="0,5"/>
+
+                <TextBlock Text="Depth (1-5):" Grid.Row="2"/>
+                <TextBox x:Name="DepthTextBox" Grid.Row="3" Text="2" Height="25" VerticalAlignment="Top" Margin="0,5"/>
+
+                <Button Content="Start Scanning" Click="StartScanButton_Click" Grid.Row="4" Height="30" Margin="0,10" VerticalAlignment="Top"/>
+
+                <TextBox x:Name="ScanLogTextBox" Grid.Row="5" IsReadOnly="True" VerticalScrollBarVisibility="Visible" Height="200" Margin="0,5" TextWrapping="Wrap"/>
+            </Grid>
+        </TabItem>
+
+        <!-- ========== Вкладка HUNTER (поиск сид‑фраз) ========== -->
+        <TabItem Header="Hunter">
+            <Grid Margin="10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Text="Database Path:" Grid.Row="0"/>
+                <TextBox x:Name="HunterDbPathTextBox" Text="targets.db" Grid.Row="1" Margin="0,5"/>
+
+                <TextBlock Text="Threads:" Grid.Row="2"/>
+                <TextBox x:Name="ThreadsTextBox" Text="4" Grid.Row="3" Margin="0,5"/>
+
+                <StackPanel Orientation="Horizontal" Grid.Row="4" Margin="0,5">
+                    <CheckBox x:Name="BtcP2pkhCheck" Content="BTC P2PKH" IsChecked="True"/>
+                    <CheckBox x:Name="BtcP2shCheck" Content="BTC P2SH" Margin="10,0,0,0"/>
+                    <CheckBox x:Name="BtcBech32Check" Content="BTC Bech32" Margin="10,0,0,0"/>
+                    <CheckBox x:Name="EthCheck" Content="Ethereum"/>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" Grid.Row="5">
+                    <Button Content="Start Hunter" Click="StartHunter_Click" Width="100" Height="30" Margin="5"/>
+                    <Button Content="Stop" Click="StopHunter_Click" Width="100" Height="30" Margin="5"/>
+                </StackPanel>
+
+                <ProgressBar x:Name="HunterProgress" Grid.Row="6" Height="20" Margin="0,5"/>
+                <TextBlock x:Name="HunterStatsText" Grid.Row="7" Text="Checked: 0"/>
+                <ListBox x:Name="FoundSeedsListBox" Grid.Row="8" Height="150" Margin="0,5"/>
+            </Grid>
+        </TabItem>
+    </TabControl>
+</Window>
