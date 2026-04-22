@@ -1,0 +1,15 @@
+2026-04-22 16:51:03 Database opened: targets.db
+2026-04-22 16:51:15 Database opened: targets.db
+2026-04-22 16:51:37 Hunter started with 4 threads, mask=1
+2026-04-22 16:51:58 Database opened: C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\targets.db
+2026-04-22 16:52:02 Hunter stopped.
+2026-04-22 16:52:37 Database opened: C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\targets.db
+2026-04-22 17:02:05 Database opened: C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\targets.db
+2026-04-22 17:05:11 Database opened: C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\targets.db
+2026-04-22 17:06:07 Database opened: C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\targets.db
+2026-04-22 17:06:12 Database opened: C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\targets.db
+2026-04-22 17:06:17 Database opened: C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\targets.db
+2026-04-22 17:06:34 Database opened: C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\targets.db
+2026-04-22 17:16:51 Database created: C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\targets.db
+2026-04-22 17:16:57 Database opened: C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\targets.db
+2026-04-22 17:36:47 Database opened: C:\Projects\BtcHunter\BtcHunterApp\BtcHunterApp\bin\x64\Debug\targets.db
