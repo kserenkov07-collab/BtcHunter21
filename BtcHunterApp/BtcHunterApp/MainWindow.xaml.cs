@@ -4,21 +4,28 @@ using System.Linq;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Newtonsoft.Json.Linq;
+using System.IO;
+using Microsoft.Win32;
 
 namespace BtcHunterApp
 {
     public partial class MainWindow : Window
     {
-        // ---------- Импорт функций из CoreLib.dll ----------
+        // ---------- P/Invoke CoreLib.dll ----------
         [DllImport("CoreLib.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern void GenerateMnemonic(StringBuilder buffer, int bufferSize);
 
         [DllImport("CoreLib.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern bool OpenDatabase(string dbPath);
+
+        [DllImport("CoreLib.dll", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void CloseDatabase();
 
         [DllImport("CoreLib.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern bool IsAddressTarget(string address);
@@ -29,9 +36,9 @@ namespace BtcHunterApp
         [DllImport("CoreLib.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern int GetTargetCount();
 
-        // ---------- Импорт для Hunter ----------
+        // ---------- Hunter ----------
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        public delegate void FoundCallback(string mnemonic, string address, string privateKey);
+        public delegate void FoundCallback(string mnemonic, string address, string privateKeyWIF);
 
         [DllImport("CoreLib.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern bool StartHunter(string dbPath, int threadCount, int addressTypesMask);
@@ -45,119 +52,160 @@ namespace BtcHunterApp
         [DllImport("CoreLib.dll", CallingConvention = CallingConvention.Cdecl)]
         private static extern ulong GetHunterCheckedCount();
 
-        private static readonly HttpClient httpClient = new HttpClient();
-        private FoundCallback foundCallback;
-        private DispatcherTimer hunterTimer;
+        // ---------- Поля ----------
+        private CancellationTokenSource _scanCts;
+        private string _dbPath = "targets.db";
+        private FileLogger _fileLogger = new FileLogger("log.txt");
+        private FoundCallback _foundCallback;
+        private DispatcherTimer _hunterTimer;
+        private SettingsData _appSettings = new SettingsData();
 
         public MainWindow()
         {
             InitializeComponent();
-            foundCallback = OnFoundSeed;
-            SetFoundCallback(foundCallback);
+            _foundCallback = OnFoundSeed;
+            SetFoundCallback(_foundCallback);
 
-            hunterTimer = new DispatcherTimer();
-            hunterTimer.Interval = TimeSpan.FromMilliseconds(500);
-            hunterTimer.Tick += UpdateHunterStats;
+            _hunterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            _hunterTimer.Tick += UpdateHunterStats;
+
+            LoadSettings();
         }
 
-        // ---------- Вкладка Test ----------
-        private void GenerateButton_Click(object sender, RoutedEventArgs e)
+        private void Window_Loaded(object sender, RoutedEventArgs e)
         {
-            const int bufferSize = 1024;
-            StringBuilder sb = new StringBuilder(bufferSize);
-            GenerateMnemonic(sb, bufferSize);
-            ResultTextBox.Text = sb.ToString();
+            TryOpenDatabase(_dbPath);
+            UpdateBipCounts();
         }
 
-        private void OpenDbButton_Click(object sender, RoutedEventArgs e)
+        private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
-            string path = DbPathTextBox.Text;
-            if (OpenDatabase(path))
+            SaveSettings();
+            StopHunter();
+            CloseDatabase();
+            _fileLogger.Dispose();
+        }
+
+        // ---------- БД и статус-бар ----------
+        private void TryOpenDatabase(string path)
+        {
+            if (File.Exists(path) || path == "targets.db")
             {
-                int count = GetTargetCount();
-                DbStatusText.Text = $"DB opened. Records: {count}";
-                MessageBox.Show($"Database opened. Records: {count}");
+                if (OpenDatabase(path))
+                {
+                    _dbPath = path;
+                    DbStatusEllipse.Fill = Brushes.Green;
+                    DbStatusText.Text = "DB: opened";
+                    DbCountText.Text = $"Addresses: {GetTargetCount()}";
+                    SettingsDbPathTextBox.Text = path;
+                    _fileLogger.Log($"Database opened: {path}");
+                }
+                else
+                {
+                    DbStatusEllipse.Fill = Brushes.Red;
+                    DbStatusText.Text = "DB: error";
+                }
             }
             else
             {
-                DbStatusText.Text = "Failed to open DB.";
-                MessageBox.Show("Failed to open database.");
+                if (OpenDatabase(path))
+                {
+                    _dbPath = path;
+                    DbStatusEllipse.Fill = Brushes.Green;
+                    DbStatusText.Text = "DB: created";
+                    DbCountText.Text = "Addresses: 0";
+                    SettingsDbPathTextBox.Text = path;
+                    _fileLogger.Log($"Database created: {path}");
+                }
             }
         }
 
-        private void AddTestAddress_Click(object sender, RoutedEventArgs e)
+        private void UpdateBipCounts()
         {
-            AddTarget("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "BTC", 68.5);
-            int count = GetTargetCount();
-            DbStatusText.Text = $"DB opened. Records: {count}";
-            MessageBox.Show("Added Satoshi's address.");
+            if (!File.Exists(_dbPath)) return;
+            int total = GetTargetCount();
+            Dispatcher.Invoke(() =>
+            {
+                DbCountText.Text = $"Addresses: {total}";
+                Bip44CountText.Text = $"Addresses in DB: ?";
+                Bip49CountText.Text = $"Addresses in DB: ?";
+                Bip84CountText.Text = $"Addresses in DB: ?";
+                Bip86CountText.Text = $"Addresses in DB: ?";
+            });
         }
 
-        private void CheckAddress_Click(object sender, RoutedEventArgs e)
-        {
-            bool exists = IsAddressTarget("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa");
-            MessageBox.Show("Address exists: " + exists);
-        }
-
-        // ---------- Вкладка Scanner ----------
+        // ---------- SCANNER ----------
         private async void StartScanButton_Click(object sender, RoutedEventArgs e)
         {
-            string startAddress = StartAddressTextBox.Text.Trim();
-            if (string.IsNullOrEmpty(startAddress))
+            string[] addresses = SettingsStartAddressesTextBox.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            if (addresses.Length == 0)
             {
-                MessageBox.Show("Введите стартовый адрес.");
+                MessageBox.Show("Enter at least one start address in Settings.");
                 return;
             }
-
-            if (!int.TryParse(DepthTextBox.Text, out int depth) || depth < 1 || depth > 5)
+            if (!int.TryParse(SettingsDepthTextBox.Text, out int depth) || depth < 1 || depth > 10)
             {
-                MessageBox.Show("Глубина должна быть от 1 до 5.");
+                MessageBox.Show("Depth must be 1-10.");
                 return;
             }
+            if (!int.TryParse(SettingsDelayTextBox.Text, out int delayMs) || delayMs < 100)
+                delayMs = 500;
 
-            if (GetTargetCount() == 0 && !OpenDatabase("targets.db"))
-            {
-                var result = MessageBox.Show("База данных не открыта. Открыть targets.db?", "БД", MessageBoxButton.YesNo);
-                if (result == MessageBoxResult.Yes)
-                {
-                    if (!OpenDatabase("targets.db"))
-                    {
-                        MessageBox.Show("Не удалось открыть БД.");
-                        return;
-                    }
-                }
-                else return;
-            }
+            if (!File.Exists(_dbPath))
+                TryOpenDatabase(_dbPath);
 
-            ScanLogTextBox.Text = $"Начинаем сканирование с {startAddress}, глубина {depth}...\r\n";
-            var scanner = new BlockchainScanner();
-            scanner.LogMessage += (msg) => Dispatcher.Invoke(() => ScanLogTextBox.AppendText(msg + "\r\n"));
-            scanner.AddressFound += (addr, balance) =>
+            _scanCts = new CancellationTokenSource();
+            ScanLogTextBox.Clear();
+            ScanProgressBar.IsIndeterminate = true;
+
+            var scanner = new BlockchainScanner(delayMs);
+            var foundAddresses = new List<(string addr, double balance, double days)>();
+
+            scanner.LogMessage += (msg) => Dispatcher.Invoke(() => ScanLogTextBox.AppendText(msg + "\n"));
+            scanner.AddressFound += (addr, balance, days) =>
             {
                 Dispatcher.Invoke(() =>
                 {
                     AddTarget(addr, "BTC", balance);
-                    ScanLogTextBox.AppendText($"Найден и сохранён адрес: {addr} (баланс: {balance} BTC)\r\n");
+                    foundAddresses.Add((addr, balance, days));
+                    _fileLogger.Log($"Scanner added: {addr} balance={balance} BTC inactive={days:F0} days");
                 });
             };
 
             try
             {
-                await scanner.ScanFromAddress(startAddress, depth);
-                ScanLogTextBox.AppendText("Сканирование завершено.\r\n");
+                await scanner.ScanFromAddresses(addresses.ToList(), depth, _scanCts.Token);
+
+                ScanLogTextBox.AppendText("\n=== Scan finished. Found addresses ===\n");
+                foreach (var item in foundAddresses)
+                    ScanLogTextBox.AppendText($"{item.addr} | {item.balance} BTC | inactive {item.days:F0} days\n");
+                ScanLogTextBox.AppendText($"Total saved: {foundAddresses.Count}\n");
             }
-            catch (Exception ex)
+            catch (OperationCanceledException)
             {
-                ScanLogTextBox.AppendText($"Ошибка: {ex.Message}\r\n");
+                ScanLogTextBox.AppendText("\nScan stopped by user.\n");
+            }
+            finally
+            {
+                ScanProgressBar.IsIndeterminate = false;
+                _scanCts.Dispose();
+                _scanCts = null;
+                UpdateBipCounts();
             }
         }
 
-        // ---------- Вкладка Hunter ----------
-        private void OnFoundSeed(string mnemonic, string address, string privateKey)
+        private void StopScanButton_Click(object sender, RoutedEventArgs e)
+        {
+            _scanCts?.Cancel();
+        }
+
+        // ---------- HUNTER ----------
+        private void OnFoundSeed(string mnemonic, string address, string privateKeyWIF)
         {
             Dispatcher.Invoke(() =>
             {
-                FoundSeedsListBox.Items.Add($"Mnemonic: {mnemonic}\nAddress: {address}\nPrivate Key: {privateKey}\n");
+                FoundSeedsListBox.Items.Add($"Mnemonic: {mnemonic}\nAddress: {address}\nWIF: {privateKeyWIF}\n");
+                _fileLogger.Log($"FOUND! {mnemonic} | {address} | WIF:{privateKeyWIF}");
             });
         }
 
@@ -169,25 +217,23 @@ namespace BtcHunterApp
 
         private void StartHunter_Click(object sender, RoutedEventArgs e)
         {
-            if (!OpenDatabase(HunterDbPathTextBox.Text))
-            {
-                MessageBox.Show("Failed to open database.");
-                return;
-            }
+            if (!File.Exists(_dbPath))
+                TryOpenDatabase(_dbPath);
 
-            if (!int.TryParse(ThreadsTextBox.Text, out int threads) || threads < 1)
+            if (!int.TryParse(SettingsThreadsTextBox.Text, out int threads) || threads < 1)
                 threads = 4;
 
             int mask = 0;
-            if (BtcP2pkhCheck.IsChecked == true) mask |= 1;
-            if (BtcP2shCheck.IsChecked == true) mask |= 2;
-            if (BtcBech32Check.IsChecked == true) mask |= 4;
-            if (EthCheck.IsChecked == true) mask |= 8;
+            if (SettingsBip44Check.IsChecked == true) mask |= 1;
+            if (SettingsBip49Check.IsChecked == true) mask |= 2;
+            if (SettingsBip84Check.IsChecked == true) mask |= 4;
+            if (SettingsBip86Check.IsChecked == true) mask |= 8;
 
-            if (StartHunter(HunterDbPathTextBox.Text, threads, mask))
+            if (StartHunter(_dbPath, threads, mask))
             {
-                hunterTimer.Start();
-                MessageBox.Show("Hunter started.");
+                _hunterTimer.Start();
+                HunterProgressBar.IsIndeterminate = true;
+                _fileLogger.Log($"Hunter started with {threads} threads, mask={mask}");
             }
             else
             {
@@ -198,212 +244,310 @@ namespace BtcHunterApp
         private void StopHunter_Click(object sender, RoutedEventArgs e)
         {
             StopHunter();
-            hunterTimer.Stop();
+            _hunterTimer.Stop();
+            HunterProgressBar.IsIndeterminate = false;
             UpdateHunterStats(null, null);
+            _fileLogger.Log("Hunter stopped.");
+        }
+
+        // ---------- SETTINGS ----------
+        private void BrowseDbButton_Click(object sender, RoutedEventArgs e)
+        {
+            var ofd = new OpenFileDialog { Filter = "SQLite DB|*.db|All files|*.*" };
+            if (ofd.ShowDialog() == true)
+            {
+                SettingsDbPathTextBox.Text = ofd.FileName;
+            }
+        }
+
+        private void SaveSettingsButton_Click(object sender, RoutedEventArgs e)
+        {
+            _appSettings.DbPath = SettingsDbPathTextBox.Text;
+            _appSettings.StartAddresses = SettingsStartAddressesTextBox.Text;
+            _appSettings.Depth = SettingsDepthTextBox.Text;
+            _appSettings.ScanDelayMs = SettingsDelayTextBox.Text;
+            _appSettings.Threads = SettingsThreadsTextBox.Text;
+            _appSettings.Bip44 = SettingsBip44Check.IsChecked == true;
+            _appSettings.Bip49 = SettingsBip49Check.IsChecked == true;
+            _appSettings.Bip84 = SettingsBip84Check.IsChecked == true;
+            _appSettings.Bip86 = SettingsBip86Check.IsChecked == true;
+
+            SaveSettings();
+            TryOpenDatabase(_appSettings.DbPath);
+            MessageBox.Show("Settings saved.");
+        }
+
+        private void LoadSettings()
+        {
+            try
+            {
+                string appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BtcHunter");
+                Directory.CreateDirectory(appData);
+                string file = Path.Combine(appData, "settings.json");
+                if (File.Exists(file))
+                {
+                    string json = File.ReadAllText(file);
+                    _appSettings = Newtonsoft.Json.JsonConvert.DeserializeObject<SettingsData>(json) ?? new SettingsData();
+                }
+
+                SettingsDbPathTextBox.Text = _appSettings.DbPath;
+                SettingsStartAddressesTextBox.Text = _appSettings.StartAddresses;
+                SettingsDepthTextBox.Text = _appSettings.Depth;
+                SettingsDelayTextBox.Text = _appSettings.ScanDelayMs;
+                SettingsThreadsTextBox.Text = _appSettings.Threads;
+                SettingsBip44Check.IsChecked = _appSettings.Bip44;
+                SettingsBip49Check.IsChecked = _appSettings.Bip49;
+                SettingsBip84Check.IsChecked = _appSettings.Bip84;
+                SettingsBip86Check.IsChecked = _appSettings.Bip86;
+
+                _dbPath = _appSettings.DbPath;
+            }
+            catch { }
+        }
+
+        private void SaveSettings()
+        {
+            try
+            {
+                string appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BtcHunter");
+                Directory.CreateDirectory(appData);
+                string file = Path.Combine(appData, "settings.json");
+                string json = Newtonsoft.Json.JsonConvert.SerializeObject(_appSettings, Newtonsoft.Json.Formatting.Indented);
+                File.WriteAllText(file, json);
+            }
+            catch { }
+        }
+
+        private class SettingsData
+        {
+            public string DbPath { get; set; } = "targets.db";
+            public string StartAddresses { get; set; } = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa";
+            public string Depth { get; set; } = "5";
+            public string ScanDelayMs { get; set; } = "500";
+            public string Threads { get; set; } = "4";
+            public bool Bip44 { get; set; } = true;
+            public bool Bip49 { get; set; } = false;
+            public bool Bip84 { get; set; } = false;
+            public bool Bip86 { get; set; } = false;
         }
     }
 
-    // ---------- Класс сканера блокчейна с проверкой неактивности > 365 дней ----------
+    // ---------- BlockchainScanner (с задержками и обработкой 429) ----------
     public class BlockchainScanner
     {
-        private readonly HttpClient http = new HttpClient();
-        public event Action<string> LogMessage;
-        public event Action<string, double> AddressFound;
-
-        public BlockchainScanner()
+        private readonly HttpClient http;
+        private readonly string[] userAgents = new[]
         {
-            http.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/121.0",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15"
+        };
+        private readonly Random rand = new Random();
+
+        public event Action<string> LogMessage;
+        public event Action<string, double, double> AddressFound;
+
+        public BlockchainScanner(int delayMs = 500)
+        {
+            http = new HttpClient();
+            http.DefaultRequestHeaders.Add("User-Agent", userAgents[0]);
+            http.Timeout = TimeSpan.FromSeconds(30);
+            DelayMs = delayMs;
         }
 
-        public async Task ScanFromAddress(string startAddress, int maxDepth)
+        public int DelayMs { get; set; }
+
+        public async Task ScanFromAddresses(List<string> startAddresses, int maxDepth, CancellationToken token)
         {
             var visited = new HashSet<string>();
-            await ScanRecursive(startAddress, maxDepth, visited);
+            foreach (var addr in startAddresses)
+            {
+                if (token.IsCancellationRequested) break;
+                await ScanRecursive(addr, maxDepth, visited, token);
+            }
         }
 
-        private async Task ScanRecursive(string address, int depth, HashSet<string> visited)
+        private async Task ScanRecursive(string address, int depth, HashSet<string> visited, CancellationToken token)
         {
-            if (depth < 0 || visited.Contains(address)) return;
+            if (depth < 0 || visited.Contains(address) || token.IsCancellationRequested) return;
             visited.Add(address);
-            LogMessage?.Invoke($"Сканирую {address} (осталось глубин: {depth})");
+            LogMessage?.Invoke($"Scanning {address} (depth left: {depth})");
 
-            (long balanceSat, List<string> relatedAddresses) = await TryGetAddressData(address);
-
+            (long balanceSat, List<string> related, double? lastSeenDays) = await TryGetAddressData(address, token);
             double btcBalance = balanceSat / 1e8;
-            if (btcBalance > 0)
+
+            if (btcBalance > 0 && lastSeenDays.HasValue && lastSeenDays.Value > 365)
             {
-                // Проверяем, неактивен ли адрес более 365 дней
-                bool isInactive = await IsInactiveFor365Days(address);
-                if (isInactive)
-                {
-                    LogMessage?.Invoke($"  -> баланс: {btcBalance} BTC (неактивен > 365 дней)");
-                    AddressFound?.Invoke(address, btcBalance);
-                }
-                else
-                {
-                    LogMessage?.Invoke($"  -> баланс: {btcBalance} BTC (активен, пропускаем)");
-                }
+                AddressFound?.Invoke(address, btcBalance, lastSeenDays.Value);
             }
 
             if (depth > 0)
             {
-                foreach (string addr in relatedAddresses)
+                foreach (var relatedAddr in related)
                 {
-                    await ScanRecursive(addr, depth - 1, visited);
+                    if (token.IsCancellationRequested) break;
+                    await ScanRecursive(relatedAddr, depth - 1, visited, token);
                 }
             }
         }
 
-        // Проверка, что адрес не имел транзакций более 365 дней
-        private async Task<bool> IsInactiveFor365Days(string address)
+        private async Task<(long balanceSat, List<string> related, double? lastSeenDays)> TryGetAddressData(string address, CancellationToken token)
         {
-            // Попытка через Blockstream.info
-            try
+            // Меняем User-Agent
+            http.DefaultRequestHeaders.UserAgent.Clear();
+            http.DefaultRequestHeaders.UserAgent.ParseAdd(userAgents[rand.Next(userAgents.Length)]);
+
+            // Blockstream с повторами
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                string txsUrl = $"https://blockstream.info/api/address/{address}/txs";
-                string txsJson = await http.GetStringAsync(txsUrl);
-                var txs = JArray.Parse(txsJson);
-                if (txs.Count > 0)
+                if (token.IsCancellationRequested) return (0, new List<string>(), null);
+                try
                 {
-                    var latestTx = txs[0];
-                    long? timestamp = latestTx["status"]?["block_time"]?.Value<long>();
-                    if (timestamp.HasValue)
+                    string url = $"https://blockstream.info/api/address/{address}";
+                    var response = await http.GetAsync(url, token);
+                    if ((int)response.StatusCode == 429)
                     {
-                        DateTime txTime = DateTimeOffset.FromUnixTimeSeconds(timestamp.Value).UtcDateTime;
-                        return (DateTime.UtcNow - txTime).TotalDays > 365;
+                        LogMessage?.Invoke($"  -> 429 from Blockstream, waiting...");
+                        await Task.Delay(DelayMs * 2, token);
+                        continue;
                     }
-                }
-                else
-                {
-                    // Нет транзакций → неактивен
-                    return true;
-                }
-            }
-            catch (Exception ex)
-            {
-                LogMessage?.Invoke($"  -> Blockstream tx history error: {ex.Message}. Trying Blockchain.info...");
-            }
+                    response.EnsureSuccessStatusCode();
+                    string json = await response.Content.ReadAsStringAsync();
+                    var data = JObject.Parse(json);
 
-            // Запасной вариант: Blockchain.info
-            try
-            {
-                string url = $"https://blockchain.info/rawaddr/{address}";
-                string json = await http.GetStringAsync(url);
-                var data = JObject.Parse(json);
-                var txs = data["txs"] as JArray;
-                if (txs != null && txs.Count > 0)
-                {
-                    var latestTx = txs[0];
-                    long timestamp = latestTx["time"]?.Value<long>() ?? 0;
-                    if (timestamp > 0)
+                    long funded = data["chain_stats"]?["funded_txo_sum"]?.Value<long>() ?? 0;
+                    long spent = data["chain_stats"]?["spent_txo_sum"]?.Value<long>() ?? 0;
+                    long balance = funded - spent;
+
+                    var addresses = new HashSet<string>();
+                    double? lastSeen = null;
+
+                    string txsUrl = $"https://blockstream.info/api/address/{address}/txs";
+                    var txsResponse = await http.GetAsync(txsUrl, token);
+                    if ((int)txsResponse.StatusCode == 429)
                     {
-                        DateTime txTime = DateTimeOffset.FromUnixTimeSeconds(timestamp).UtcDateTime;
-                        return (DateTime.UtcNow - txTime).TotalDays > 365;
+                        await Task.Delay(DelayMs, token);
+                        continue;
                     }
-                }
-                else
-                {
-                    return true;
-                }
-            }
-            catch (Exception ex)
-            {
-                LogMessage?.Invoke($"  -> Blockchain.info tx history error: {ex.Message}.");
-            }
-
-            // Если не удалось получить историю, пропускаем (возвращаем false)
-            return false;
-        }
-
-        private async Task<(long balance, List<string> addresses)> TryGetAddressData(string address)
-        {
-            // Попытка 1: Blockstream.info
-            try
-            {
-                string url = $"https://blockstream.info/api/address/{address}";
-                string json = await http.GetStringAsync(url);
-                var data = JObject.Parse(json);
-
-                long funded = data["chain_stats"]?["funded_txo_sum"]?.Value<long>() ?? 0;
-                long spent = data["chain_stats"]?["spent_txo_sum"]?.Value<long>() ?? 0;
-                long balance = funded - spent;
-
-                var addresses = new List<string>();
-                string txsUrl = $"https://blockstream.info/api/address/{address}/txs";
-                string txsJson = await http.GetStringAsync(txsUrl);
-                var txs = JArray.Parse(txsJson);
-                foreach (var tx in txs.Take(25))
-                {
-                    foreach (var input in tx["vin"] ?? Enumerable.Empty<JToken>())
+                    txsResponse.EnsureSuccessStatusCode();
+                    string txsJson = await txsResponse.Content.ReadAsStringAsync();
+                    var txs = JArray.Parse(txsJson);
+                    if (txs.Count > 0)
                     {
-                        string addr = input["prevout"]?["scriptpubkey_address"]?.ToString();
-                        if (!string.IsNullOrEmpty(addr)) addresses.Add(addr);
-                    }
-                    foreach (var output in tx["vout"] ?? Enumerable.Empty<JToken>())
-                    {
-                        string addr = output["scriptpubkey_address"]?.ToString();
-                        if (!string.IsNullOrEmpty(addr)) addresses.Add(addr);
-                    }
-                }
-                return (balance, addresses.Distinct().ToList());
-            }
-            catch (Exception ex)
-            {
-                LogMessage?.Invoke($"  -> Blockstream API ошибка: {ex.Message}. Пробуем Blockchain.info...");
-            }
-
-            // Попытка 2: Blockchain.info
-            try
-            {
-                string url = $"https://blockchain.info/rawaddr/{address}";
-                string json = await http.GetStringAsync(url);
-                var data = JObject.Parse(json);
-
-                long balance = data["final_balance"]?.Value<long>() ?? 0;
-
-                var addresses = new HashSet<string>();
-                var txs = data["txs"] as JArray;
-                if (txs != null)
-                {
-                    foreach (var tx in txs.Take(25))
-                    {
-                        foreach (var input in tx["inputs"] ?? Enumerable.Empty<JToken>())
+                        var latestTx = txs[0];
+                        long? timestamp = latestTx["status"]?["block_time"]?.Value<long>();
+                        if (timestamp.HasValue)
                         {
-                            string addr = input["prev_out"]?["addr"]?.ToString();
-                            if (!string.IsNullOrEmpty(addr)) addresses.Add(addr);
+                            DateTime txTime = DateTimeOffset.FromUnixTimeSeconds(timestamp.Value).UtcDateTime;
+                            lastSeen = (DateTime.UtcNow - txTime).TotalDays;
                         }
-                        foreach (var output in tx["out"] ?? Enumerable.Empty<JToken>())
+
+                        foreach (var tx in txs.Take(25))
                         {
-                            string addr = output["addr"]?.ToString();
-                            if (!string.IsNullOrEmpty(addr)) addresses.Add(addr);
+                            foreach (var input in tx["vin"] ?? Enumerable.Empty<JToken>())
+                            {
+                                string addr = input["prevout"]?["scriptpubkey_address"]?.ToString();
+                                if (!string.IsNullOrEmpty(addr)) addresses.Add(addr);
+                            }
+                            foreach (var output in tx["vout"] ?? Enumerable.Empty<JToken>())
+                            {
+                                string addr = output["scriptpubkey_address"]?.ToString();
+                                if (!string.IsNullOrEmpty(addr)) addresses.Add(addr);
+                            }
                         }
                     }
+                    else
+                    {
+                        lastSeen = 10000;
+                    }
+
+                    await Task.Delay(DelayMs, token);
+                    return (balance, addresses.ToList(), lastSeen);
                 }
-                return (balance, addresses.ToList());
+                catch (Exception ex)
+                {
+                    LogMessage?.Invoke($"  -> Blockstream error: {ex.Message}");
+                    await Task.Delay(DelayMs, token);
+                }
             }
-            catch (Exception ex)
+
+            // Blockchain.info запасной вариант
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                LogMessage?.Invoke($"  -> Blockchain.info API ошибка: {ex.Message}. Пробуем SoChain...");
+                if (token.IsCancellationRequested) return (0, new List<string>(), null);
+                try
+                {
+                    string url = $"https://blockchain.info/rawaddr/{address}";
+                    var response = await http.GetAsync(url, token);
+                    if ((int)response.StatusCode == 429)
+                    {
+                        await Task.Delay(DelayMs * 2, token);
+                        continue;
+                    }
+                    response.EnsureSuccessStatusCode();
+                    string json = await response.Content.ReadAsStringAsync();
+                    var data = JObject.Parse(json);
+
+                    long balance = data["final_balance"]?.Value<long>() ?? 0;
+                    var addresses = new HashSet<string>();
+                    double? lastSeen = null;
+
+                    var txs = data["txs"] as JArray;
+                    if (txs != null && txs.Count > 0)
+                    {
+                        var latestTx = txs[0];
+                        long timestamp = latestTx["time"]?.Value<long>() ?? 0;
+                        if (timestamp > 0)
+                        {
+                            DateTime txTime = DateTimeOffset.FromUnixTimeSeconds(timestamp).UtcDateTime;
+                            lastSeen = (DateTime.UtcNow - txTime).TotalDays;
+                        }
+
+                        foreach (var tx in txs.Take(25))
+                        {
+                            foreach (var input in tx["inputs"] ?? Enumerable.Empty<JToken>())
+                            {
+                                string addr = input["prev_out"]?["addr"]?.ToString();
+                                if (!string.IsNullOrEmpty(addr)) addresses.Add(addr);
+                            }
+                            foreach (var output in tx["out"] ?? Enumerable.Empty<JToken>())
+                            {
+                                string addr = output["addr"]?.ToString();
+                                if (!string.IsNullOrEmpty(addr)) addresses.Add(addr);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        lastSeen = 10000;
+                    }
+
+                    await Task.Delay(DelayMs, token);
+                    return (balance, addresses.ToList(), lastSeen);
+                }
+                catch (Exception ex)
+                {
+                    LogMessage?.Invoke($"  -> Blockchain.info error: {ex.Message}");
+                    await Task.Delay(DelayMs, token);
+                }
             }
 
-            // Попытка 3: SoChain
-            try
-            {
-                string url = $"https://chain.so/api/v2/get_address_balance/BTC/{address}";
-                string json = await http.GetStringAsync(url);
-                var data = JObject.Parse(json);
-
-                string balanceStr = data["data"]?["confirmed_balance"]?.ToString();
-                long balance = string.IsNullOrEmpty(balanceStr) ? 0 : long.Parse(balanceStr);
-
-                return (balance, new List<string>());
-            }
-            catch (Exception ex)
-            {
-                LogMessage?.Invoke($"  -> SoChain API ошибка: {ex.Message}. Больше API нет.");
-            }
-
-            return (0, new List<string>());
+            return (0, new List<string>(), null);
         }
+    }
+
+    // ---------- Простой файловый логгер ----------
+    public class FileLogger : IDisposable
+    {
+        private StreamWriter _writer;
+        public FileLogger(string filePath)
+        {
+            _writer = new StreamWriter(filePath, append: true) { AutoFlush = true };
+        }
+        public void Log(string message)
+        {
+            _writer.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}");
+        }
+        public void Dispose() => _writer?.Dispose();
     }
 }
